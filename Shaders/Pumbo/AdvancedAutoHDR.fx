@@ -129,19 +129,8 @@ uniform uint AUTO_HDR_METHOD
   ui_category = "Auto HDR (SDR->HDR)";
   ui_label    = "Auto HDR method";
   ui_type     = "combo";
-  ui_items    = "None\0By luminance (color hue conserving) - RECCOMENDED\0By channel average (color hue conserving)\0By channel (increases saturation)\0By channel with hue restoration (~color hue conserving)\0By max channel (color hue conserving)\0By luminance and max channel (color hue conserving)\0By Oklab lightness (perceptual color hue conserving)\0";
-> = 0;
-
-uniform float AUTO_HDR_SHOULDER_START_ALPHA
-<
-  ui_label = "Auto HDR shoulder start alpha";
-  ui_tooltip = "Determines how bright the source SDR color needs to be before we start scaling its brightness to generate fake HDR highlights. Has no effect at 1.";
-  ui_category = "Auto HDR (SDR->HDR)";
-  ui_type = "drag";
-  ui_min = 0.f;
-  ui_max = 1.f;
-  ui_step = 0.01f;
-> = 0.f;
+  ui_items    = "None\0Pumbo Auto HDR\0";
+> = 1;
 
 uniform float AUTO_HDR_MAX_NITS
 <
@@ -164,6 +153,17 @@ uniform float AUTO_HDR_SHOULDER_POW
   ui_max = 10.f;
   ui_step = 0.05f;
 > = 2.5f;
+
+uniform float AUTO_HDR_SATURATION_EXPANSION_INTENSITY
+<
+  ui_label = "Auto HDR saturation expansion intensity";
+  ui_tooltip = "Controls the blend between single color scaling and per-channel scaling for the Pumbo Auto HDR method. Higher values increase saturation in highlights.";
+  ui_category = "Auto HDR (SDR->HDR)";
+  ui_type = "drag";
+  ui_min = 0.f;
+  ui_max = 1.f;
+  ui_step = 0.01f;
+> = 0.2f;
 
 uniform uint INVERSE_TONEMAP_METHOD
 <
@@ -239,6 +239,32 @@ uniform float EXTRA_HDR_SATURATION
   ui_max = 1.f;
   ui_step = 0.01f;
 > = 0.f;
+
+float3 PumboAutoHDR(float3 SDRColor, float MaxPeakWhiteNits, float _PaperWhiteNits, float ShoulderPow = 2.75f, float SaturationExpansionIntensity = 0.2f)
+{
+#if 0 // This might disproportionally brighten up pure colors
+    float SDRRatio = max3(SDRColor);
+#elif 1
+    float SDRRatio = average(SDRColor);
+#else // This nearly ignores blue!
+    float SDRRatio = max(luminance(SDRColor), 0.f);
+#endif
+    // Limit AutoHDR brightness, it won't look good beyond a certain level.
+    // The paper white multiplier is applied later so we account for that.
+    float AutoHDRMaxWhite = max(min(MaxPeakWhiteNits / sRGB_max_nits, MaxPeakWhiteNits / _PaperWhiteNits), 1.f);
+
+    float AutoHDRExtraRatio = pow(saturate(SDRRatio), ShoulderPow) * (AutoHDRMaxWhite - 1.f);
+    float AutoHDRTotalRatio = SDRRatio + AutoHDRExtraRatio;
+  float SingleColorScale = SDRRatio != 0.f ? (AutoHDRTotalRatio / SDRRatio) : 1.f;
+  
+  // Calculate it again but with "per channel", which would expand gamut (not hue conservative)
+  float3 SDRRatio3 = SDRColor;
+    float3 AutoHDRExtraRatio3 = pow(saturate(SDRRatio3), ShoulderPow) * (AutoHDRMaxWhite - 1.f);
+    float3 AutoHDRTotalRatio3 = SDRRatio3 + AutoHDRExtraRatio3;
+  float3 PerChannelColorScale = SDRRatio3 != 0.f ? (AutoHDRTotalRatio3 / SDRRatio3) : 1.f;
+
+    return SDRColor * lerp(SingleColorScale, PerChannelColorScale, SaturationExpansionIntensity);
+}
 
 void AdvancedAutoHDR(
       float4 vpos : SV_Position,
@@ -389,102 +415,11 @@ void AdvancedAutoHDR(
     brightnessScale *= OUTPUT_WHITE_LEVEL_NITS / sRGB_max_nits;
 
     // Auto HDR
-    const bool doAutoHDR = AUTO_HDR_METHOD > 0 && AUTO_HDR_SHOULDER_START_ALPHA < 1.f;
+    const bool doAutoHDR = AUTO_HDR_METHOD > 0;
     float3 autoHDRColor = fixTonemapColor;
     if (doAutoHDR)
     {
-        float3 SDRRatio = 0.f;
-        float3 divisor = 1.f;
-        float autoHDRShoulderPow = AUTO_HDR_SHOULDER_POW;
-        float autoHDRBrightnessScale = brightnessScale;
-        float autoHDRMaxNits = AUTO_HDR_MAX_NITS;
-        float autoHDRGamma = 1.f;
-        
-        //TODO: delete all except luminance, average and channel? People seem to like weird ones
-        
-        // By luminance
-        if (AUTO_HDR_METHOD == 1)
-        {
-            SDRRatio = luminance(autoHDRColor);
-        }
-        // By average
-        else if (AUTO_HDR_METHOD == 2)
-        {
-            SDRRatio = average(autoHDRColor);
-        }
-        // By channel
-        else if (AUTO_HDR_METHOD == 3)
-        {
-            SDRRatio = autoHDRColor;
-            
-#if 0 // Disabled as this is currently broken. I don't think it ever worked.
-            // Divide by luminance to make Auto HDR stronger on weaker channels, otherwise it's not really balanced visually
-            divisor = K_BT709 / max3(K_BT709.x, K_BT709.y, K_BT709.z);
-#endif
-        }
-        // By channel with hue restoration
-        else if (AUTO_HDR_METHOD == 4)
-        {
-            SDRRatio = autoHDRColor;
-        }
-        // By max channel
-        else if (AUTO_HDR_METHOD == 5)
-        {
-            SDRRatio = max3(autoHDRColor.x, autoHDRColor.y, autoHDRColor.z);
-        }
-        // By a blend of luminance and max channel (from MaxG3D)
-        else if (AUTO_HDR_METHOD == 6)
-        {
-            SDRRatio = lerp(max3(autoHDRColor.x, autoHDRColor.y, autoHDRColor.z), luminance(autoHDRColor), 2.f / 3.f); // lerp value found empirically
-        }
-        // By OKLAB perceived lightness (~perceptually accurate)
-        // This is perception space so it likely requires different AutoHDR settings.
-        else if (AUTO_HDR_METHOD == 7)
-        {
-            autoHDRColor = linear_srgb_to_oklab(autoHDRColor);
-            SDRRatio = autoHDRColor[0]; // OKLAB lightness
-            // Some modifiers to align the results to the other AutoHDR methods (Oklab uses gamma 3 internally)
-            autoHDRShoulderPow = pow(autoHDRShoulderPow, 1.5f); // Gamma 3 seems worse here, value found empirically
-            autoHDRGamma = 1.f / 3.f; // This makes the resulting peak brightness match the target one
-        }
-        // Old OKLAB method, use AUTO_HDR_METHOD 7 instead.
-        // Note: This seems to be almost identical to the method by luminance (though with slightly different params), so maybe it's useless.
-        else if (AUTO_HDR_METHOD == 8)
-        {
-            SDRRatio = linear_srgb_to_oklab(autoHDRColor)[0];
-        }
-        
-        SDRRatio = max(SDRRatio, AUTO_HDR_SHOULDER_START_ALPHA);
-        const float autoHDRMaxWhite = max(autoHDRMaxNits / autoHDRBrightnessScale, sRGB_max_nits) / sRGB_max_nits;
-        const float3 autoHDRShoulderRatio = 1.f - (max(1.f - SDRRatio, 0.f) / (1.f - AUTO_HDR_SHOULDER_START_ALPHA));
-        const float3 autoHDRExtraRatio = (pow(max(autoHDRShoulderRatio, 0.f), autoHDRShoulderPow) * (pow(autoHDRMaxWhite, autoHDRGamma) - 1.f)) / divisor;
-        const float3 autoHDRTotalRatio = SDRRatio + autoHDRExtraRatio;
-        
-        if (AUTO_HDR_METHOD == 7) // Only scale lightness channel in OKLAB
-        {
-            autoHDRColor[0] *= SDRRatio[0] != 0.f ? (autoHDRTotalRatio[0] / SDRRatio[0]) : 1.f;
-            autoHDRColor = oklab_to_linear_srgb(autoHDRColor);
-        }
-        else
-        {
-            autoHDRColor *= SDRRatio != 0.f ? (autoHDRTotalRatio / SDRRatio) : 1.f;
-        }
-
-#if 1
-        // Restore chroma and hue
-        if (AUTO_HDR_METHOD == 4)
-        {
-            const float3 preAutoHDROklch = linear_srgb_to_oklch(fixTonemapColor);
-            float3 postAutoHDROklch = linear_srgb_to_oklch(autoHDRColor);
-            postAutoHDROklch.yz = lerp(postAutoHDROklch.yz, preAutoHDROklch.yz, 0.75); // lerp value found empirically (reaching one can be a bit too much), for now we don't expose it
-            autoHDRColor = oklch_to_linear_srgb(postAutoHDROklch);
-        }
-#elif 0 // This doesn't seem to look right (e.g. Red Dead Redeption sky), needs more investigation
-        if (AUTO_HDR_METHOD == 4 && INVERSE_TONEMAP_COLOR_CONSERVATION > 0)
-        {
-            autoHDRColor = RestoreHue(autoHDRColor, fixTonemapColor, INVERSE_TONEMAP_COLOR_CONSERVATION);
-        }
-#endif
+        autoHDRColor = PumboAutoHDR(autoHDRColor, AUTO_HDR_MAX_NITS, OUTPUT_WHITE_LEVEL_NITS, AUTO_HDR_SHOULDER_POW, AUTO_HDR_SATURATION_EXPANSION_INTENSITY);
     }
     
     fineTunedColor = autoHDRColor;
