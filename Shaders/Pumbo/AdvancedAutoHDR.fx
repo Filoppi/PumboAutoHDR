@@ -249,7 +249,7 @@ void AdvancedAutoHDR(
 
     float3 fixedGammaColor = input;
     fixedGammaColor = clamp(fixedGammaColor, -FLT16_MAX, FLT16_MAX);
-    
+
     uint inColorSpace = IN_COLOR_SPACE;
     if (inColorSpace == 0) // Auto selection
     {
@@ -258,7 +258,7 @@ void AdvancedAutoHDR(
         else
             inColorSpace = ACTUAL_COLOR_SPACE;
     }
-    
+
     const bool ignoreOutOfGamutColorsGamma = OUT_OF_GAMUT_COLORS_BEHAVIOUR == 1;
     const bool clipOutOfGamutColors = OUT_OF_GAMUT_COLORS_BEHAVIOUR == 2;
 
@@ -267,14 +267,14 @@ void AdvancedAutoHDR(
     else if (inColorSpace == 2 || inColorSpace == 3) // Rec.709 Gamma 2.2 | Rec.709 Gamma 2.4
     {
         const float gamma = (inColorSpace == 2) ? 2.2f : 2.4f;
-        
+
         float3 extraColor = 0.f;
         if (ignoreOutOfGamutColorsGamma)
         {
             extraColor = fixedGammaColor - saturate(fixedGammaColor);
             fixedGammaColor = saturate(fixedGammaColor);
         }
-        
+
         fixedGammaColor = gamma_to_linear_mirrored(fixedGammaColor, gamma);
         fixedGammaColor += extraColor;
 
@@ -284,22 +284,22 @@ void AdvancedAutoHDR(
         fixedGammaColor = PQ_to_linear(fixedGammaColor); // We use sRGB white level (80 nits, not 100)
         fixedGammaColor = BT2020_to_BT709(fixedGammaColor);
     }
-    
+
     if (clipOutOfGamutColors)
     {
         fixedGammaColor = saturate(fixedGammaColor);
     }
-    
+
     // Divide by a user selected Paper White value (the same one the user set in the game (if playing in scRGB/HDR10)), and then re-multiply by it after at the end, so everything is roughly independent from the paper white and run around a white level of 80.
     float brightnessScale = inColorSpace >= 4 ? (SOURCE_HDR_WHITE_LEVEL_NITS / sRGB_max_nits) : 1.f;
     fixedGammaColor /= brightnessScale;
-    
+
     if (FIX_SRGB_2_2_GAMMA_MISMATCH_TYPE > 0 && ACTUAL_COLOR_SPACE >= 4) // Check "FIX_SRGB_2_2_GAMMA_MISMATCH" hiding condition as well
     {
         // Ignore any out of range values, we don't want to affect them with a random gamma shift (especially if the source was HDR and already had values beyond 0-1, where gamma theoretically isn't defined)
         const float3 extraColor = fixedGammaColor - saturate(fixedGammaColor);
         fixedGammaColor = saturate(fixedGammaColor);
-        
+
         const float fixedGammaColorLuminance = luminance(fixedGammaColor);
         float3 intermediaryFixedGammaColor = fixedGammaColor;
         if (FIX_SRGB_2_2_GAMMA_MISMATCH_TYPE == 2) // Hue conserving method (unorthodox)
@@ -317,14 +317,14 @@ void AdvancedAutoHDR(
         {
             fixedGammaColor = intermediaryFixedGammaColor;
         }
-        
+
         fixedGammaColor += extraColor;
     }
 
     // Fix up negative luminance (imaginary/invalid colors)
     if (luminance(fixedGammaColor) < 0.f)
         fixedGammaColor = 0.f;
-    
+
     // Fix raised blacks floor
     float3 fineTunedColor = fixedGammaColor;
     // Just do it by luminance for now, even if average or per channel might be better
@@ -334,7 +334,7 @@ void AdvancedAutoHDR(
         const float postRaisedBlacksFixLuminance = max(preRaisedBlacksFixLuminance - BLACK_FLOOR_LUMINANCE, 0.f);
         fineTunedColor *= (postRaisedBlacksFixLuminance / preRaisedBlacksFixLuminance) * (1.f / (1.f - BLACK_FLOOR_LUMINANCE));
     }
-    
+
 #if 0 // Remap shadows (per channel)
     fineTunedColor = remapFromZero(fineTunedColor, 0.f, SHADOW_TUNING, mid_gray * 0.5f);
 #else // Remap shadows (luminance based)
@@ -352,14 +352,14 @@ void AdvancedAutoHDR(
         if (INVERSE_TONEMAP_METHOD == 1) // Advanced Reinhard - Component based
         {
             fixTonemapColor = inv_tonemap_ReinhardPerComponent(fixTonemapColor, TONEMAPPER_WHITE_LEVEL);
-            
+
             // Re-map the image to roughly keep the same average brightness
             fixTonemapColor *= mid_gray / average(inv_tonemap_ReinhardPerComponent(mid_gray, TONEMAPPER_WHITE_LEVEL));
         }
         else if (INVERSE_TONEMAP_METHOD == 2) // (Approximate) ACES Filmic
         {
             fixTonemapColor = inv_ACES_Filmic(fixTonemapColor);
-            
+
             fixTonemapColor *= mid_gray / average(inv_ACES_Filmic(mid_gray));
         }
 #if 0 // Disabled as it's unlikely to ever have been used by SDR games (tonemapping by luminance can create colors beyond 1) and it looks ugly
@@ -371,7 +371,7 @@ void AdvancedAutoHDR(
         }
 #endif
         //TODO: add some other inverse tonemappers and SpecialK Perceptual Boost
-        
+
         // Restore part of the original color "saturation" and "hue", but keep the new luminance
         if (INVERSE_TONEMAP_COLOR_CONSERVATION != 0.f)
         {
@@ -399,9 +399,9 @@ void AdvancedAutoHDR(
         float autoHDRBrightnessScale = brightnessScale;
         float autoHDRMaxNits = AUTO_HDR_MAX_NITS;
         float autoHDRGamma = 1.f;
-        
+
         //TODO: delete all except luminance, average and channel? People seem to like weird ones
-        
+
         // By luminance
         if (AUTO_HDR_METHOD == 1)
         {
@@ -416,7 +416,7 @@ void AdvancedAutoHDR(
         else if (AUTO_HDR_METHOD == 3)
         {
             SDRRatio = autoHDRColor;
-            
+
 #if 0 // Disabled as this is currently broken. I don't think it ever worked.
             // Divide by luminance to make Auto HDR stronger on weaker channels, otherwise it's not really balanced visually
             divisor = K_BT709 / max3(K_BT709.x, K_BT709.y, K_BT709.z);
@@ -453,13 +453,13 @@ void AdvancedAutoHDR(
         {
             SDRRatio = linear_srgb_to_oklab(autoHDRColor)[0];
         }
-        
-        SDRRatio = max(SDRRatio, AUTO_HDR_SHOULDER_START_ALPHA);
-        const float autoHDRMaxWhite = max(autoHDRMaxNits / autoHDRBrightnessScale, sRGB_max_nits) / sRGB_max_nits;
-        const float3 autoHDRShoulderRatio = 1.f - (max(1.f - SDRRatio, 0.f) / (1.f - AUTO_HDR_SHOULDER_START_ALPHA));
-        const float3 autoHDRExtraRatio = (pow(max(autoHDRShoulderRatio, 0.f), autoHDRShoulderPow) * (pow(autoHDRMaxWhite, autoHDRGamma) - 1.f)) / divisor;
+
+        // Limit AutoHDR brightness, it won't look good beyond a certain level.
+        // The paper white multiplier is applied later so we account for that.
+        const float autoHDRMaxWhite = max(min(autoHDRMaxNits / sRGB_max_nits, autoHDRMaxNits / OUTPUT_WHITE_LEVEL_NITS), 1.f);
+        const float3 autoHDRExtraRatio = pow(saturate(SDRRatio), autoHDRShoulderPow) * (autoHDRMaxWhite - 1.f);
         const float3 autoHDRTotalRatio = SDRRatio + autoHDRExtraRatio;
-        
+
         if (AUTO_HDR_METHOD == 7) // Only scale lightness channel in OKLAB
         {
             autoHDRColor[0] *= SDRRatio[0] != 0.f ? (autoHDRTotalRatio[0] / SDRRatio[0]) : 1.f;
@@ -486,7 +486,7 @@ void AdvancedAutoHDR(
         }
 #endif
     }
-    
+
     fineTunedColor = autoHDRColor;
     if (HIGHLIGHT_SATURATION != 1.f)
     {
@@ -505,16 +505,16 @@ void AdvancedAutoHDR(
         // Do this with a paper white of 203 nits, so it's balanced (the formula seems to be made for that),
         // and gives consistent results independently of the user paper white
         const float recommendedBrightnessScale = ReferenceWhiteNits_BT2408 / sRGB_max_nits;
-        
+
         fineTunedColor = displayMappedColor * recommendedBrightnessScale;
         fineTunedColor = expandGamut(fineTunedColor, EXTRA_HDR_SATURATION);
         displayMappedColor = fineTunedColor / recommendedBrightnessScale;
     }
-    
+
     displayMappedColor *= brightnessScale;
-    
+
     float HDRLuminance = luminance(displayMappedColor);
-    
+
     // Display mapping.
     // Avoid doing it if we are doing AutoHDR within the screen brightness range already (even the result might snap based on the condition when we change params).
     if (HDR_TONEMAP && HDRLuminance > 0.0f)
